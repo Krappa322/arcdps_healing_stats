@@ -179,26 +179,29 @@ uintptr_t evtc_rpc_client::ProcessLocalEvent(cbtevent* pEvent, ag* pSourceAgent,
 		return 0;
 	}
 
-	bool sendEvent = true;
+	// For the case where we are not in a group, we don't need to bother with sending events since there's nobody to
+	// receive them. Note that size() is technically not safe to call without lock, but worst case scenario is that we miss
+	// or include a few events right at the transition into a group, not a big deal (and this is called frequently enough
+	// that skipping lock makes sense).
+	if (mPeers.size() == 0)
+	{
+		return 0;
+	}
+
 	if (mBudgetMode.load(std::memory_order_relaxed) == true)
 	{
-		sendEvent = false;
-
 		EventType eventType = GetEventType(pEvent, true);
-		if (eventType == EventType::Healing || pEvent->is_statechange == CBTS_ENTERCOMBAT || pEvent->is_statechange == CBTS_EXITCOMBAT)
+		if (eventType != EventType::Healing && pEvent->is_statechange != CBTS_ENTERCOMBAT && pEvent->is_statechange != CBTS_EXITCOMBAT)
 		{
-			sendEvent = true;
+			return 0;
 		}
 	}
 
-	if (sendEvent == true)
+	CombatEventCallData* newEvent = new CombatEventCallData(*pEvent);
+	if (QueueEvent(newEvent, false) == false)
 	{
-		CombatEventCallData* newEvent = new CombatEventCallData(*pEvent);
-		if (QueueEvent(newEvent, false) == false)
-		{
-			DEBUGLOG("Dropping CombatEvent event %llu since queue is full", pId);
-			delete newEvent;
-		}
+		DEBUGLOG("Dropping CombatEvent event %llu since queue is full", pId);
+		delete newEvent;
 	}
 
 	return 0;
